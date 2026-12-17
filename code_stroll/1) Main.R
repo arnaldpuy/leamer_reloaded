@@ -1,5 +1,3 @@
-#rm(list = ls())
-
 ## ----setup, include=FALSE--------------------------------------------------------------
 knitr::opts_chunk$set(echo = TRUE, dev = "tikz", cache = TRUE)
 
@@ -58,7 +56,7 @@ data <- data %>%
 
 # Columns with migration data  -------------------------------------------------
 
-cols <- c("foreignpct", "migstock_wb", "migstock_un", "migstock_oecd")
+cols <- c("foreignpct", "migstock_wb", "migstock_un", "migstock_oecd", "netmigpct")
 
 # Standardize migration data ---------------------------------------------------
 
@@ -98,7 +96,9 @@ data[, country_cl:= ifelse(country_cl == "Oceania" | country_cl == "Asia", "Asia
 
 # Dependent variable (logit and linear) ----------------------------------------
 
-Y.vector <- c("jobs", "jobs_c") 
+Y.vector <- c("jobs", "unemployed", "reduce_income_diff", "old_age_care", "housing", "health", 
+              "jobs_c", "unemp_c", "incdiff_c", "oldage_c", "housing_c", "health_c", 
+              "latent6", "latent4")
 
 # Policy variables -------------------------------------------------------------
 
@@ -116,7 +116,7 @@ controls.country <- c("America - Asia_Oceania", "Asia_Oceania - Europe",
 
 # Controls age  ----------------------------------------------------------------
 
-controls.age <- c("age", "age_sq")  
+controls.age <- c("none", "age", "age + age_sq") 
 
 # Controls gini  ---------------------------------------------------------------
 
@@ -127,6 +127,7 @@ controls.gini <- c("ginid_solt", "ginim_dolt")
 se.vec <- c("no", "country")
 
 # Yes / no vector --------------------------------------------------------------
+
 yes.no.vec <- c("yes", "no")   
 
 
@@ -137,7 +138,7 @@ yes.no.vec <- c("yes", "no")
 # Settings ---------------------------------------------------------------------
 
 matrices <- c("A", "B", "AB")
-N <- 2^10
+N <- 2^12
 params <- c("Y", "X1", controls.ind, "age", "SE", "bootstrap", "GINI", "cont_europe", "rich_dems")
 
 # Sample matrix ----------------------------------------------------------------
@@ -151,15 +152,15 @@ specific.columns <- setdiff(controls.ind, to.remove)
 
 # Transform to appropriate columns ---------------------------------------------
 
-mat[, Y:= floor(Y * 2) + 1]
+mat[, Y:= floor(Y * 14) + 1]
 mat[, Y:= Y.vector[Y]]
 mat[, X1:= floor(X1 * length(X)) + 1]
 mat[, X1:= X[X1]]
 mat[, (specific.columns):= lapply(.SD, function(x) ifelse(x > 0.5, "yes", "no")), .SDcols = (specific.columns)]
 mat[, country:= floor(country * length(controls.country)) + 1]
 mat[, country:= controls.country[country]]
-mat[, age:= floor(age * length(yes.no.vec)) + 1]
-mat[, age:= yes.no.vec[age]]
+mat[, age := floor(age * length(controls.age)) + 1]
+mat[, age := controls.age[age]]
 mat[, SE:= floor(SE * length(se.vec)) + 1]
 mat[, SE:= se.vec[SE]]
 mat[, bootstrap:= floor(bootstrap * length(yes.no.vec)) + 1]
@@ -185,25 +186,9 @@ bootstrap.seed.mat <- c(A.bootstrap.seed, B.bootstrap.seed,
 
 ################################################################################
 
-# DEFINE THE A, B AND AB MATRICES FOR THE AGE_SQ VARIABLE ######################
-
-set.seed(40)
-sample.age.sq <- runif(N*2)
-sample.age.sq.trans <- floor(sample.age.sq * length(yes.no.vec)) + 1
-sample.age.sq.trans <- yes.no.vec[sample.age.sq.trans]
-A.sample.age.sq <- sample.age.sq.trans[1:N]
-B.sample.age.sq <- sample.age.sq.trans[(N + 1):length(sample.age.sq.trans)]
-n.reps <- which(params == "age") -1
-age_sq <- c(A.sample.age.sq, 
-             B.sample.age.sq, 
-             rep(A.sample.age.sq, n.reps), 
-             B.sample.age.sq, 
-             rep(A.sample.age.sq, length(params) - which(params == "age")))
-
 # CREATE FINAL SAMPLING MATRIX #################################################
 
-mat <- cbind(mat, bootstrap.seed.mat, age_sq)
-mat$country = "Europe"
+mat <- cbind(mat, bootstrap.seed.mat)
 
 # DEFINE MODEL #################################################################
 
@@ -211,30 +196,33 @@ mat$country = "Europe"
 
 formula_fun <- function(mat) {
   
-  formula = paste0(mat[, Y], " ~ ", mat[,X1], collapse = " ")
+  formula <- paste0(mat[, Y], " ~ ", mat[, X1], collapse = " ")
   
   # Add GINI -------------------------------------------------------------------
   
   formula <- paste0(formula, " + ", paste0(mat[, GINI], collapse = " + "))
   
-  # List of additional variables to include if they are marked as "yes" --------
+  # List of binary ("yes"/"no") variables -------------------------------------
   
   additional_vars <- c("female", "education", "income",
-                       "pop_wb", "al_ethnic", "socx_oecd", "country", "age", "age_sq")
+                       "pop_wb", "al_ethnic", "socx_oecd", "country")
   
-  # Search variables marked as "yes" in mat ------------------------------------
- 
-  included_vars <-  names(mat[, ..additional_vars])[which(mat[, ..additional_vars] == "yes")]
+  included_vars <- names(mat[, ..additional_vars])[which(mat[, ..additional_vars] == "yes")]
+  
+  # Append age specification ("none", "age", or "age + age_sq") ----------------
+  
+  if (mat[, age] != "none") {
+    included_vars <- c(included_vars, as.character(mat[, age]))
+  }
   
   # Append included variables to the formula -----------------------------------
   
   if (length(included_vars) > 0) {
-    
     formula <- paste0(formula, " + ", paste(included_vars, collapse = " + "))
   }
-
+  
   return(formula)
-
+  
 }
 
 # Wrap up function -------------------------------------------------------------
@@ -293,7 +281,7 @@ full_fun <- function(data, mat, Y.vector) {
   
   # Determine model family and cluster variable --------------------------------
   
-  family <- if (mat[, Y] %in% Y.vector[1]) "binomial" else "gaussian"
+  family <- if (mat[, Y] %in% Y.vector[1:6]) "binomial" else "gaussian"
   
   cluster_var <- switch(as.character(mat[, SE]),
                         "no" = NULL,
@@ -390,8 +378,12 @@ AME.dt <- out.dt[1:(2 * N), ]
 # EXPORT DATA ##################################################################
 
 full.dt <- cbind(mat, out.dt)
-fwrite(full.dt, "full.dt.csv")
 
+full.dt[1:(2 * N), .(
+  negative = mean(high < 0, na.rm = TRUE),
+  ns       = mean(low < 0 & high > 0, na.rm = TRUE),
+  positive = mean(low > 0, na.rm = TRUE)
+), by = SE]
 
 ## ----plot_uncertainty, dependson="arrange_data", dev = "pdf", fig.height=2, fig.width=3.7----
 
@@ -471,9 +463,22 @@ plot.uncertainty
 plot_scatter(data = mat, N = N, Y = out, params = params) + 
   geom_boxplot() + 
   theme(axis.text.x = element_text(size = 6)) +
-  labs(x = "", y = "AMS") + 
+  labs(x = "", y = "AME") + 
   scale_x_discrete(guide = guide_axis(n.dodge = 2))
 
+library(tidyverse)
+library(hrbrthemes)
+library(viridis)
+p = plot_scatter(data = mat, N = N, Y = out, params = params) + 
+  geom_violin(trim = FALSE, fill = "skyblue", color = "darkblue") + 
+  scale_fill_viridis(discrete = TRUE, alpha=0.6, option="C") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 9, angle = 15, hjust = 1)  # aumentato e ruotato per leggibilità
+  ) +
+  labs(x = "", y = "AME") + 
+  scale_x_discrete(guide = guide_axis(n.dodge = 2)) +
+  coord_cartesian(ylim = c(-0.5, 0.5))
 
 ## ----sa, dependson="parallel", dev = "pdf", fig.height=2.5, fig.width=4.5--------------
 
@@ -490,7 +495,26 @@ R <- 10^3
 round(var(AME.dt$AME),3)
 params[params == "country"] = "continent"
 ind <- sobol_indices(matrices = matrices, params = params, N = N, Y = out.dt$AME, 
-                     first = first, total = total)
+                     first = first, total = total, R = R, boot = T)
+
+# CONVERGENCE CHECK ############################################################
+
+# Recompute the indices on growing sub-samples of the same model runs ----------
+
+sub.sample <- unique(round(seq(N / 8, N, length.out = 8)))
+
+conv <- sobol_convergence(matrices = matrices, Y = out.dt$AME, N = N, 
+                          sub.sample = sub.sample, params = params, 
+                          first = first, total = total, order = "first", 
+                          plot.order = "first", R = R, boot = TRUE)
+
+# Export the convergence table and plot ----------------------------------------
+
+fwrite(conv$convergence, "All_convergence.csv")
+
+pdf(file = "All_convergence.pdf", width = 10, height = 7)
+print(conv$plot.first)
+dev.off()
 
 round(sum(ind$results[16:30,1]),3)
 
@@ -500,7 +524,8 @@ plot(ind)
 
 MD = sum(ind$results[ind$results$sensitivity=="Ti",1])
 plot.sobol <- plot(ind) + 
-  scale_y_continuous(limits = c(0, 1)) +
+  # Zoom rather than set scale limits, so no bar or error bar outside [0, 1] is dropped
+  coord_cartesian(ylim = range(0, 1, ind$results$low.ci, ind$results$high.ci)) +
   scale_x_discrete(guide = guide_axis(n.dodge = 2)) + 
   theme_minimal(base_size = 12) +
   theme(
@@ -518,7 +543,7 @@ plot.sobol <- plot(ind) +
     color = "Sobol indices"
   ) +
   annotate("text",
-           x = 0.5, y = 1,            
+           x = 0.5, y = Inf,            
            label = paste0("MD = ", round(MD, 3)),
            hjust = 0, vjust = 1.2,    
            size = 4, color = "black")
@@ -528,7 +553,7 @@ plot.sobol
 
 # ADD ORIGINAL BREZNAU ET AL PLOT ##############################################
 
-original.plot<- cowplot::ggdraw() + cowplot::draw_image("fig01.png", scale = 0.9)
+original.plot<- cowplot::ggdraw() + cowplot::draw_image("fig01.png", scale = 1.5)
 
 original.plot
 
@@ -542,23 +567,6 @@ p2
 
 # MERGE ALL PLOTS ###############################################################
 
-pdf(file = "EuropeJobs.pdf", width = 14, height = 7)  # più largo del default
+pdf(file = "All.pdf", width = 14, height = 7)  # più largo del default
 plot_grid(plot.uncertainty, plot.sobol, ncol = 2, labels = c("a", "b"))
 dev.off()
-
-
-## ----session_info----------------------------------------------------------------------
-
-# SESSION INFORMATION ##########################################################
-
-sessionInfo()
-
-## Return the machine CPU
-cat("Machine:     "); print(get_cpu()$model_name)
-
-## Return number of true cores
-cat("Num cores:   "); print(detectCores(logical = FALSE))
-
-## Return number of threads
-cat("Num threads: "); print(detectCores(logical = FALSE))
-
